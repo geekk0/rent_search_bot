@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>rent_search_bot</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --surface-2: #fafafb;
+    --border: #e3e4e8;
+    --text: #16171b;
+    --text-muted: #6b6d76;
+    --accent: #4f46e5;
+    --accent-hover: #4338ca;
+    --accent-soft: #eef0fe;
+    --danger: #dc2626;
+    --danger-soft: #fdecec;
+    --radius: 14px;
+    --radius-sm: 9px;
+    --shadow: 0 1px 2px rgba(20, 20, 30, 0.04), 0 4px 14px rgba(20, 20, 30, 0.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101114;
+      --surface: #1b1c21;
+      --surface-2: #202127;
+      --border: #2c2d34;
+      --text: #eceef2;
+      --text-muted: #9799a6;
+      --accent: #818cf8;
+      --accent-hover: #a5b4fc;
+      --accent-soft: #23243a;
+      --danger: #f87171;
+      --danger-soft: #3a2323;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 14px rgba(0, 0, 0, 0.35);
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    padding: 16px;
+    padding-bottom: 48px;
+  }
+  .page { max-width: 760px; margin-inline: auto; }
+
+  /* Top progress bar - shown automatically for every in-flight request.
+     Solid (not just a soft gradient) and only animates while .active - a
+     subtle always-on animation under 0 opacity was easy to miss entirely on
+     some mobile browsers, and any ancestor with non-"visible" overflow can
+     make position:fixed behave oddly there too (why body/html stay plain
+     overflow, no overflow-x:hidden hack). */
+  #loadingBar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 4px;
+    z-index: 2147483647;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+    background: var(--accent);
+  }
+  #loadingBar.active {
+    opacity: 1;
+    background: linear-gradient(90deg, var(--accent) 0%, var(--accent-hover) 50%, var(--accent) 100%);
+    background-size: 200% 100%;
+    animation: loadingSlide 1.1s linear infinite;
+  }
+  @keyframes loadingSlide {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+
+  .spinner {
+    display: inline-block;
+    width: 1em; height: 1em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    vertical-align: -0.15em;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  header.topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+    flex-wrap: wrap;
+  }
+  h1 { font-size: 1.15rem; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  h2 { font-size: 0.95rem; margin: 0 0 10px; font-weight: 650; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+
+  .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  select, input[type="number"], input[type="text"] {
+    font-size: 0.95rem;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text);
+    font-family: inherit;
+  }
+  select:focus, input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  button {
+    font-size: 0.9rem;
+    padding: 9px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    font-family: inherit;
+    font-weight: 550;
+    transition: background 0.15s ease, transform 0.05s ease;
+  }
+  button:hover { background: var(--surface-2); }
+  button:active { transform: scale(0.98); }
+  button:disabled { opacity: 0.55; cursor: default; transform: none; }
+
+  button.primary { background: var(--accent); border-color: var(--accent); color: white; }
+  button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  button.danger { color: var(--danger); }
+  button.danger:hover { background: var(--danger-soft); }
+
+  section { margin-bottom: 26px; }
+
+  .cards { display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    box-shadow: var(--shadow);
+  }
+  .card .price { font-weight: 650; font-size: 1.02rem; }
+  .card .address { color: var(--text); margin-top: 2px; }
+  .card .approx { color: var(--text-muted); font-size: 0.9em; cursor: help; }
+  .card .commute { color: var(--text-muted); font-size: 0.87em; margin-top: 4px; }
+  .commute-unverified { color: var(--text-muted); font-style: italic; }
+  .card a.open-link {
+    display: inline-block;
+    margin-top: 8px;
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 550;
+    font-size: 0.92em;
+  }
+  .card a.open-link:hover { text-decoration: underline; }
+
+  .skeleton-card {
+    height: 74px;
+    border-radius: var(--radius);
+    background: linear-gradient(100deg, var(--surface) 30%, var(--surface-2) 45%, var(--surface) 60%);
+    background-size: 300% 100%;
+    animation: shimmer 1.4s ease-in-out infinite;
+    border: 1px solid var(--border);
+  }
+  @keyframes shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+
+  .map-wrap { position: relative; border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); border: 1px solid var(--border); }
+  iframe { display: block; width: 100%; height: 420px; border: none; background: var(--surface-2); }
+  .map-loading {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    gap: 8px;
+    background: var(--surface-2);
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    transition: opacity 0.2s ease;
+  }
+  .map-loading.hidden { opacity: 0; pointer-events: none; }
+
+  .empty { opacity: 0.7; font-style: italic; color: var(--text-muted); padding: 6px 0; }
+
+  details.panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 4px 16px 16px;
+  }
+  details.panel summary {
+    cursor: pointer;
+    padding: 14px 0 10px;
+    font-weight: 650;
+    font-size: 0.95rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  details.panel summary::-webkit-details-marker { display: none; }
+  details.panel summary::after {
+    content: "▾";
+    font-size: 0.8em;
+    transition: transform 0.15s ease;
+    color: var(--text-muted);
+  }
+  details.panel[open] summary::after { transform: rotate(180deg); }
+
+  #lastSearchNote { font-size: 0.85em; color: var(--text-muted); margin-bottom: 14px; }
+
+  #searchForm > label { display: block; margin: 14px 0 0; font-size: 0.92rem; }
+  #searchForm > label:first-of-type { margin-top: 6px; }
+  #searchForm input[type="number"], #searchForm input[type="text"], #searchForm select {
+    width: 100%; max-width: 340px; margin-top: 5px; display: block;
+  }
+
+  fieldset {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    margin: 14px 0 0;
+    padding: 10px 12px 12px;
+  }
+  fieldset legend { padding: 0 6px; font-size: 0.85em; color: var(--text-muted); font-weight: 550; }
+  fieldset label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin: 4px 10px 4px 0;
+    font-weight: normal;
+    font-size: 0.92rem;
+  }
+
+  .commute-row {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    margin: 8px 0; padding: 8px; background: var(--surface-2); border-radius: var(--radius-sm);
+  }
+  .commute-row input[type="text"] { flex: 2 1 180px; width: auto; max-width: none; margin: 0; }
+  .commute-row select { flex: 1 1 110px; width: auto; margin: 0; }
+  .commute-row input[type="number"] { flex: 0 1 80px; width: auto; margin: 0; }
+  .commute-row button { flex: 0 0 auto; padding: 8px 11px; }
+  .cp-check-result { flex: 1 1 100%; font-size: 0.85em; color: var(--text-muted); }
+  .cp-check-result.cp-check-ok { color: var(--accent); }
+  .cp-check-result.cp-check-bad { color: var(--danger); }
+
+  #addCommutePoint { margin-top: 8px; }
+  #searchSubmit { margin-top: 16px; width: 100%; padding: 12px; font-size: 0.98rem; }
+  #searchStatus {
+    margin-top: 10px;
+    font-size: 0.9em;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 1.4em;
+  }
+
+  #authMissing {
+    padding: 22px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    max-width: 480px;
+    margin: 40px auto;
+    text-align: center;
+    line-height: 1.5;
+  }
+  code { background: var(--accent-soft); color: var(--accent); padding: 2px 7px; border-radius: 6px; font-size: 0.92em; }
+
+  @media (max-width: 560px) {
+    body { padding: 12px; padding-bottom: 40px; }
+    h1 { font-size: 1.05rem; }
+    .toolbar { width: 100%; }
+    .toolbar select { flex: 1 1 auto; }
+    iframe { height: 300px; }
+    .card { padding: 12px 14px; }
+    #searchSubmit { padding: 13px; }
+  }
+</style>
+</head>
+<body>
+<div id="loadingBar"></div>
+
+<div class="page">
+  <div id="authMissing" style="display:none" data-i18n-html="web.auth_missing"></div>
+
+  <div id="app" style="display:none">
+    <header class="topbar">
+      <h1>🏠 rent_search_bot</h1>
+      <div class="toolbar">
+        <select id="region"></select>
+        <select id="langSelect" data-i18n-title="web.language_title" aria-label="Language"></select>
+        <button id="clearBtn" type="button" class="danger" data-i18n="web.clear_button"></button>
+      </div>
+    </header>
+
+    <section>
+      <h2 data-i18n="web.found_heading"></h2>
+      <div class="cards" id="cards"></div>
+      <button id="loadMoreBtn" type="button" style="display:none; margin-top:10px;" data-i18n="web.show_more"></button>
+    </section>
+
+    <section>
+      <h2 data-i18n="web.map_heading"></h2>
+      <div class="map-wrap">
+        <iframe id="map"></iframe>
+        <div class="map-loading" id="mapLoading"><span class="spinner"></span> <span data-i18n="web.map_loading"></span></div>
+      </div>
+    </section>
+
+    <section>
+      <details class="panel" open>
+        <summary data-i18n="web.new_search"></summary>
+        <div id="lastSearchNote" class="empty"></div>
+        <form id="searchForm">
+          <label><span id="priceMaxLabel"></span> <input type="number" id="priceMax" min="0"></label>
+          <fieldset>
+            <legend data-i18n="web.rooms"></legend>
+            <div id="roomsCheckboxes"></div>
+          </fieldset>
+          <fieldset>
+            <legend data-i18n="web.district"></legend>
+            <div id="districtCheckboxes"></div>
+          </fieldset>
+          <fieldset>
+            <legend data-i18n="web.amenities"></legend>
+            <label><input type="checkbox" id="am_new_renovation"> <span data-i18n="web.amenity.new_renovation"></span></label>
+            <label><input type="checkbox" id="am_internet"> <span data-i18n="web.amenity.internet"></span></label>
+            <label><input type="checkbox" id="am_washing_machine"> <span data-i18n="web.amenity.washing_machine"></span></label>
+            <label><input type="checkbox" id="am_tv"> <span data-i18n="web.amenity.tv"></span></label>
+            <label><input type="checkbox" id="am_balcony"> <span data-i18n="web.amenity.balcony"></span></label>
+            <label id="am_central_heating_label"><input type="checkbox" id="am_central_heating"> <span data-i18n="web.amenity.central_heating"></span></label>
+          </fieldset>
+          <label><input type="checkbox" id="excludeYearLease" checked> <span data-i18n="web.exclude_year"></span></label>
+          <label><input type="checkbox" id="excludeLongTermLease"> <span data-i18n="web.exclude_long"></span></label>
+          <label data-i18n="web.commute_points"></label>
+          <div id="commutePointRows"></div>
+          <button type="button" id="addCommutePoint" data-i18n="web.add_point"></button>
+          <label><span data-i18n="web.max_age"></span> <input type="number" id="maxListingAgeDays" min="0"></label>
+          <button type="submit" id="searchSubmit" class="primary" data-i18n="web.search_button"></button>
+        </form>
+        <div id="searchStatus"></div>
+      </details>
+    </section>
+  </div>
+</div>
+
+<script>
+  const ROOM_OPTIONS = [1, 2, 3, 4, 5];
+  const TRAVEL_MODES = [
+    ["foot-walking", "web.travel_mode.foot_walking"],
+    ["cycling-regular", "web.travel_mode.cycling_regular"],
+    ["driving-car", "web.travel_mode.driving_car"],
+  ];
+  // Only Tbilisi's sources can check central heating (see search.py's
+  // _CENTRAL_HEATING_REGIONS) - hidden elsewhere instead of silently ignored.
+  const CENTRAL_HEATING_REGIONS = ["tbilisi"];
+  const TRAVEL_MODE_ICONS = { "foot-walking": "🚶", "cycling-regular": "🚲", "driving-car": "🚗" };
+
+  function readToken() {
+    const url = new URL(window.location.href);
+    const fromUrl = url.searchParams.get("token");
+    if (fromUrl) {
+      try { localStorage.setItem("authToken", fromUrl); } catch {}
+      url.searchParams.delete("token");
+      window.history.replaceState({}, "", url.pathname + (url.search || ""));
+      return fromUrl;
+    }
+    try { return localStorage.getItem("authToken"); } catch { return null; }
+  }
+
+  const TOKEN = readToken();
+  let META = null;
+
+  // ---- translations. The server owns the texts (app/i18n/locales/<code>.json, keys "web.*"); the page
+  // fetches the catalog of its language once. Static text carries data-i18n attributes, dynamic text goes
+  // through t(). Plurals use the browser's own CLDR rules (Intl.PluralRules), the same categories the
+  // catalogs are written in. t() returns plain text: put it into innerHTML only through esc().
+  const I18N = { language: "en", messages: {}, plural: new Intl.PluralRules("en"), languages: [] };
+
+  function t(key, params = {}) {
+    let entry = I18N.messages[key];
+    if (entry === undefined) return key;
+    if (typeof entry === "object") entry = entry[I18N.plural.select(params.count)] ?? entry.other ?? key;
+    return entry.replace(/\{(\w+)\}/g, (match, name) => (name in params ? params[name] : match));
+  }
+
+  function applyTranslations() {
+    document.documentElement.lang = I18N.language;
+    for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+    for (const el of document.querySelectorAll("[data-i18n-html]")) el.innerHTML = t(el.dataset.i18nHtml); // our own catalog text
+    for (const el of document.querySelectorAll("[data-i18n-title]")) el.title = t(el.dataset.i18nTitle);
+  }
+
+  async function loadCatalog(code) {
+    const response = await fetch(`/api/i18n/${encodeURIComponent(code)}`);
+    if (!response.ok) throw new Error(`/api/i18n/${code} -> ${response.status}`);
+    const data = await response.json();
+    I18N.language = data.language;
+    I18N.messages = data.messages;
+    I18N.plural = new Intl.PluralRules(data.language);
+    applyTranslations();
+  }
+
+  // The language a person gets: the one they chose (kept on the server, shared with the bot), else the
+  // one remembered in this browser, else the first of the browser's languages that is available.
+  function pickLanguage(...preferences) {
+    const codes = I18N.languages.map((language) => language.code);
+    for (const preference of preferences.flat()) {
+      if (!preference) continue;
+      const tag = String(preference).replace("_", "-");
+      for (const candidate of [tag, tag.split("-")[0].toLowerCase()]) if (codes.includes(candidate)) return candidate;
+    }
+    return codes.includes("en") ? "en" : codes[0];
+  }
+
+  // Global top progress bar - every api() call increments/decrements this,
+  // so any request (region load, search, clear) gets the same visual
+  // feedback automatically instead of each call site having to remember to.
+  let _pendingRequests = 0;
+  function _setLoading(active) {
+    _pendingRequests += active ? 1 : -1;
+    document.getElementById("loadingBar").classList.toggle("active", _pendingRequests > 0);
+  }
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // silent: true skips the global loading bar (used for status polling, which would
+  // otherwise make it flash every couple of seconds). Errors carry the HTTP status
+  // and parsed body so callers can react to e.g. 409 "a search is already running".
+  async function api(path, options = {}) {
+    const { silent = false, ...fetchOptions } = options;
+    if (!silent) _setLoading(true);
+    try {
+      // Texts the server composes (progress, warnings, the funnel) come back in the page's language.
+      const withLanguage = path + (path.includes("?") ? "&" : "?") + "lang=" + encodeURIComponent(I18N.language);
+      const response = await fetch(withLanguage, {
+        ...fetchOptions,
+        headers: { "X-Auth-Token": TOKEN, ...(fetchOptions.headers || {}) },
+      });
+      if (!response.ok) {
+        const error = new Error(`${path} -> ${response.status}`);
+        error.status = response.status;
+        error.body = await response.json().catch(() => null);
+        throw error;
+      }
+      return response.status === 204 ? null : response.json();
+    } finally {
+      if (!silent) _setLoading(false);
+    }
+  }
+
+  // Listings are loaded page by page ("Show more").
+  const LISTINGS_PAGE_SIZE = 10;
+
+  // Everything scraped from third-party sites (addresses, URLs, descriptions) is
+  // untrusted, and it gets rendered via innerHTML in a page that keeps the login
+  // token in localStorage - so every interpolated value goes through esc(), and
+  // links through safeHttpUrl() (a javascript: href would otherwise run script).
+  function esc(value) {
+    const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+    return String(value ?? "").replace(/[&<>"']/g, (c) => entities[c]);
+  }
+  function safeHttpUrl(value) {
+    try {
+      const url = new URL(value);
+      return url.protocol === "http:" || url.protocol === "https:" ? url.href : "#";
+    } catch {
+      return "#";
+    }
+  }
+  let _listingsRegion = null;
+  let _listingsOffset = 0;
+
+  function renderCardsSkeleton() {
+    const container = document.getElementById("cards");
+    container.innerHTML = ['', '', ''].map(() => '<div class="skeleton-card"></div>').join("");
+    document.getElementById("loadMoreBtn").style.display = "none";
+  }
+
+  function renderCards(listings, { append = false } = {}) {
+    const container = document.getElementById("cards");
+    if (!append) container.innerHTML = "";
+    if (!append && !listings.length) {
+      container.innerHTML = `<div class="empty">${esc(t("web.empty"))}</div>`;
+      return;
+    }
+    for (const listing of listings) {
+      const card = document.createElement("div");
+      card.className = "card";
+      const renovation = listing.renovation ? ` · ${esc(listing.renovation)}` : "";
+      // A listing whose own address never geocoded (lat/lon None) is excluded by
+      // pipeline.py's too_far filter whenever the search has commute_points
+      // configured: showing one that cannot be placed on the map would defeat
+      // the point of filtering by distance.
+      const commuteLines = (listing.commute_details || [])
+        .map((d) => {
+          const icon = TRAVEL_MODE_ICONS[d.travel_mode] || "🚶";
+          return d.minutes !== null
+            ? `<div class="commute">${icon} ${esc(t("web.commute_minutes", { address: d.address, minutes: d.minutes }))}</div>`
+            : `<div class="commute commute-unverified">${icon} ${esc(t("web.commute_unchecked", { address: d.address }))}</div>`;
+        })
+        .join("");
+      card.innerHTML = `
+        <div class="price">${esc(t("web.headline", { price: Number(listing.price).toLocaleString(I18N.language), currency: listing.price_currency, area: listing.area_m2, count: listing.rooms ?? 0 }))}${renovation}</div>
+        <div class="address">${esc(listing.address_raw)}${listing.coordinates_source === "pin" ? ` <span class="approx" title="${esc(t("web.by_pin_title"))}">${esc(t("web.by_pin"))}</span>` : ""}</div>
+        ${commuteLines}
+        <a class="open-link" href="${esc(safeHttpUrl(listing.url))}" target="_blank" rel="noopener noreferrer">${esc(t("web.open_listing"))}</a>
+      `;
+      container.appendChild(card);
+    }
+    document.getElementById("loadMoreBtn").style.display = listings.length === LISTINGS_PAGE_SIZE ? "" : "none";
+  }
+
+  async function loadMoreListings() {
+    _listingsOffset += LISTINGS_PAGE_SIZE;
+    const listings = await api(
+      `/api/listings?region=${encodeURIComponent(_listingsRegion)}&limit=${LISTINGS_PAGE_SIZE}&offset=${_listingsOffset}`
+    );
+    renderCards(listings, { append: true });
+  }
+
+  // One row = one commute checkpoint the search form is collecting - address
+  // text + travel-mode select + max-minutes number + a remove button, same
+  // dynamic-row idiom used for district checkboxes elsewhere in this file.
+  function addCommutePointRow(point) {
+    const row = document.createElement("div");
+    row.className = "commute-row";
+    const modeOptions = TRAVEL_MODES.map(
+      ([value, labelKey]) => `<option value="${value}" ${point.travel_mode === value ? "selected" : ""}>${esc(t(labelKey))}</option>`
+    ).join("");
+    row.innerHTML = `
+      <input type="text" class="cp-address" placeholder="${esc(t("web.cp_address"))}" value="${esc(point.address)}">
+      <select class="cp-mode">${modeOptions}</select>
+      <input type="number" class="cp-minutes" placeholder="${esc(t("web.cp_minutes"))}" min="0" value="${esc(point.max_minutes)}">
+      <button type="button" class="cp-check">${esc(t("web.cp_check"))}</button>
+      <button type="button" class="cp-remove">×</button>
+      <div class="cp-check-result"></div>
+    `;
+    row.querySelector(".cp-remove").addEventListener("click", () => row.remove());
+    row.querySelector(".cp-check").addEventListener("click", () => checkCommutePointAddress(row));
+    document.getElementById("commutePointRows").appendChild(row);
+  }
+
+  // Validates a commute-point address against the same geocoder the search
+  // pipeline itself uses (/api/geocode/check -> geocode_preview), before the
+  // user commits to a full search - catches an address Yandex can't resolve
+  // (or resolves to the wrong place) up front instead of finding out only
+  // after commute filtering silently let everything through unfiltered.
+  async function checkCommutePointAddress(row) {
+    const address = row.querySelector(".cp-address").value.trim();
+    const resultEl = row.querySelector(".cp-check-result");
+    if (!address) {
+      resultEl.textContent = t("web.cp_enter_address");
+      resultEl.className = "cp-check-result cp-check-bad";
+      return;
+    }
+    resultEl.textContent = t("web.cp_checking");
+    resultEl.className = "cp-check-result";
+    try {
+      const result = await api(`/api/geocode/check?address=${encodeURIComponent(address)}`);
+      if (result.found) {
+        resultEl.textContent = `✅ ${result.resolved_address}`;
+        resultEl.className = "cp-check-result cp-check-ok";
+      } else {
+        resultEl.textContent = t("web.cp_not_found");
+        resultEl.className = "cp-check-result cp-check-bad";
+      }
+    } catch (err) {
+      resultEl.textContent = t("web.cp_check_error");
+      resultEl.className = "cp-check-result cp-check-bad";
+    }
+  }
+
+  // created_at comes from the backend as a naive UTC timestamp (Python's
+  // datetime.utcnow(), no offset suffix) - append "Z" so Date treats it as
+  // UTC instead of the viewer's own local time, then render in Georgia time
+  // regardless of the viewer's browser timezone.
+  function formatTbilisiTime(isoString) {
+    const date = new Date(isoString.endsWith("Z") ? isoString : isoString + "Z");
+    return date.toLocaleString(I18N.language, {
+      timeZone: "Asia/Tbilisi",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function renderDistrictCheckboxes(region) {
+    const container = document.getElementById("districtCheckboxes");
+    const districts = (META.districts && META.districts[region]) || [];
+    container.innerHTML = districts.length
+      ? districts.map((d) => `<label><input type="checkbox" value="${esc(d)}"> ${esc(d)}</label>`).join("")
+      : `<span class="empty">${esc(t("web.no_data"))}</span>`;
+  }
+
+  // Pre-fills the form from the most recent search for this region (if any)
+  // instead of always starting blank - "existing filters", not a fresh form
+  // every time you switch regions.
+  function fillSearchForm(region, lastConfig) {
+    document.getElementById("priceMaxLabel").textContent = t("web.price_max", { currency: (META.currency && META.currency[region]) || "" });
+    document.getElementById("roomsCheckboxes").innerHTML = ROOM_OPTIONS.map(
+      (n) => `<label><input type="checkbox" value="${n}"> ${n}</label>`
+    ).join("");
+    renderDistrictCheckboxes(region);
+    document.getElementById("am_central_heating_label").style.display =
+      CENTRAL_HEATING_REGIONS.includes(region) ? "" : "none";
+    // On by default; a previous search's own value
+    // overrides this further down.
+    document.getElementById("am_central_heating").checked = true;
+    document.getElementById("searchStatus").innerHTML = "";
+
+    const note = document.getElementById("lastSearchNote");
+    document.getElementById("commutePointRows").innerHTML = "";
+    if (!lastConfig) {
+      note.textContent = t("web.no_previous_search");
+      document.getElementById("excludeYearLease").checked = true;
+      document.getElementById("excludeLongTermLease").checked = false;
+      return;
+    }
+    note.textContent = t("web.filled_from_last", { time: formatTbilisiTime(lastConfig.created_at) });
+
+    document.getElementById("priceMax").value = lastConfig.price_max ?? "";
+    for (const el of document.querySelectorAll("#roomsCheckboxes input")) {
+      el.checked = (lastConfig.rooms || []).includes(Number(el.value));
+    }
+    for (const el of document.querySelectorAll("#districtCheckboxes input")) {
+      el.checked = (lastConfig.district || []).includes(el.value);
+    }
+    document.getElementById("am_new_renovation").checked = lastConfig.require_new_renovation;
+    document.getElementById("am_internet").checked = lastConfig.require_internet;
+    document.getElementById("am_washing_machine").checked = lastConfig.require_washing_machine;
+    document.getElementById("am_tv").checked = lastConfig.require_tv;
+    document.getElementById("am_balcony").checked = lastConfig.require_balcony;
+    document.getElementById("am_central_heating").checked =
+      CENTRAL_HEATING_REGIONS.includes(region) && lastConfig.require_central_heating;
+    document.getElementById("excludeYearLease").checked = lastConfig.exclude_year_lease;
+    document.getElementById("excludeLongTermLease").checked = lastConfig.exclude_long_term_lease;
+    document.getElementById("commutePointRows").innerHTML = "";
+    for (const point of lastConfig.commute_points || []) {
+      addCommutePointRow(point);
+    }
+    document.getElementById("maxListingAgeDays").value = lastConfig.max_listing_age_days ?? "";
+  }
+
+  // iframe.srcdoc gives the embedded page an opaque "null" origin - confirmed
+  // live that MapTiler's tile/style requests get a 403 from that context
+  // specifically (a plain iframe.src, even to a same-origin blob: URL, works
+  // fine since blob: URLs inherit the creating page's real origin). Revoking
+  // the previous blob URL on each call avoids leaking one per region switch.
+  let _mapBlobUrl = null;
+  function setMapContent(html) {
+    const mapLoading = document.getElementById("mapLoading");
+    mapLoading.classList.remove("hidden");
+    if (_mapBlobUrl) URL.revokeObjectURL(_mapBlobUrl);
+    _mapBlobUrl = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    const iframe = document.getElementById("map");
+    // The iframe's own load event only means ITS document finished parsing,
+    // not that MapTiler's tiles have painted yet - a short, honest-enough
+    // signal rather than something that needs cross-frame polling.
+    iframe.onload = () => mapLoading.classList.add("hidden");
+    iframe.src = _mapBlobUrl;
+  }
+
+  async function loadRegion(region) {
+    renderCardsSkeleton();
+    _listingsRegion = region;
+    _listingsOffset = 0;
+    const [listings, map, history] = await Promise.all([
+      api(`/api/listings?region=${encodeURIComponent(region)}&limit=${LISTINGS_PAGE_SIZE}&offset=0`),
+      api(`/api/map?region=${encodeURIComponent(region)}`),
+      api(`/api/searches?region=${encodeURIComponent(region)}&limit=1`),
+    ]);
+    renderCards(listings);
+    setMapContent(map.html);
+    fillSearchForm(region, history[0] || null);
+  }
+
+  function collectCommutePoints() {
+    const points = [];
+    for (const row of document.querySelectorAll("#commutePointRows .commute-row")) {
+      const address = row.querySelector(".cp-address").value.trim();
+      const minutes = row.querySelector(".cp-minutes").value;
+      if (!address || !minutes) continue; // incomplete row - not a usable checkpoint
+      points.push({
+        address,
+        travel_mode: row.querySelector(".cp-mode").value,
+        max_minutes: Number(minutes),
+      });
+    }
+    return points;
+  }
+
+  function collectSearchPayload(region) {
+    const rooms = Array.from(document.querySelectorAll("#roomsCheckboxes input:checked")).map((el) => Number(el.value));
+    const district = Array.from(document.querySelectorAll("#districtCheckboxes input:checked")).map((el) => el.value);
+    const priceMax = document.getElementById("priceMax").value;
+    const maxAge = document.getElementById("maxListingAgeDays").value;
+    return {
+      region,
+      price_max: priceMax ? Number(priceMax) : null,
+      rooms: rooms.length ? rooms : null,
+      district: district.length ? district : null,
+      require_new_renovation: document.getElementById("am_new_renovation").checked,
+      require_internet: document.getElementById("am_internet").checked,
+      require_washing_machine: document.getElementById("am_washing_machine").checked,
+      require_tv: document.getElementById("am_tv").checked,
+      require_balcony: document.getElementById("am_balcony").checked,
+      require_central_heating:
+        CENTRAL_HEATING_REGIONS.includes(region) && document.getElementById("am_central_heating").checked,
+      exclude_year_lease: document.getElementById("excludeYearLease").checked,
+      exclude_long_term_lease: document.getElementById("excludeLongTermLease").checked,
+      commute_points: collectCommutePoints(),
+      max_listing_age_days: maxAge ? Number(maxAge) : null,
+    };
+  }
+
+  // A search is a background run on the server (minutes long): the form only starts it,
+  // this polls its status so the page shows the live stage, can cancel it, and can
+  // re-attach after a reload (see init()).
+  const RUN_POLL_MS = 2000;
+  const RUN_MAX_POLL_FAILURES = 10;
+
+  async function watchRun(run) {
+    const select = document.getElementById("region");
+    const button = document.getElementById("searchSubmit");
+    const status = document.getElementById("searchStatus");
+    const startedAt = Date.parse(run.created_at + "Z"); // naive UTC from the server
+    let stage = run.stage || "";
+    button.disabled = true;
+
+    // loadRegion()/fillSearchForm() clear #searchStatus, so rebuild the UI whenever it is gone.
+    const render = () => {
+      if (!document.getElementById("runStage")) {
+        status.innerHTML = '<span class="spinner"></span> <span id="runStage"></span> ' +
+          `<button type="button" id="cancelRunBtn" class="danger">${esc(t("web.cancel"))}</button>`;
+        document.getElementById("cancelRunBtn").addEventListener("click", async (event) => {
+          event.target.disabled = true;
+          await api(`/api/runs/${run.id}/cancel`, { method: "POST", silent: true }).catch(() => {});
+        });
+      }
+      const seconds = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+      const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+      document.getElementById("runStage").textContent = stage
+        ? t("web.searching_stage", { clock, stage })
+        : t("web.searching", { clock });
+    };
+    render();
+    const timer = setInterval(render, 1000);
+
+    try {
+      let failures = 0;
+      while (true) {
+        await sleep(RUN_POLL_MS);
+        try {
+          run = await api(`/api/runs/${run.id}`, { silent: true });
+          failures = 0;
+        } catch (error) {
+          if (error.status === 404 || ++failures >= RUN_MAX_POLL_FAILURES) throw error;
+          continue;
+        }
+        if (run.status !== "running") break;
+        stage = run.stage || "";
+      }
+      clearInterval(timer);
+
+      if (run.status === "done") {
+        // Show the outcome AFTER reloading: loadRegion() clears #searchStatus.
+        if (select.value === run.region) await loadRegion(run.region);
+        // Say so when a source failed outright or gave up mid-scan (see ScraperError):
+        // otherwise an incomplete search looks identical to a clean one.
+        const warningsHtml = (run.source_warnings || [])
+          .map((w) => `<div class="cp-check-bad">${esc(w)}</div>`)
+          .join("");
+        const funnelHtml = run.funnel_summary ? `<div class="cp-check-result">📊 ${esc(run.funnel_summary)}</div>` : "";
+        status.innerHTML = `${esc(t("web.search_done", { count: run.new_listings_count }))}${funnelHtml}${warningsHtml}`;
+      } else if (run.status === "cancelled") {
+        status.textContent = t("web.search_cancelled");
+      } else {
+        status.textContent = t("web.search_failed", { error: run.error || t("web.unknown_error") });
+      }
+    } catch (error) {
+      clearInterval(timer);
+      status.textContent = t("web.connection_lost", { error: error.message });
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // Language before anything else, so even the "no token" page speaks it. Choosing one is saved on the
+  // server (the bot uses it too) and in this browser; the page is then redrawn in it.
+  async function setupLanguage() {
+    I18N.languages = await fetch("/api/languages").then((response) => response.json());
+    let chosen = null;
+    if (TOKEN) chosen = (await api("/api/me", { silent: true }).catch(() => null))?.language ?? null;
+    let remembered = null;
+    try { remembered = localStorage.getItem("language"); } catch {}
+    await loadCatalog(pickLanguage(chosen, remembered, navigator.languages || [navigator.language]));
+
+    const select = document.getElementById("langSelect");
+    select.innerHTML = I18N.languages
+      .map((language) => `<option value="${esc(language.code)}">${esc(language.name)}</option>`)
+      .join("");
+    select.value = I18N.language;
+    select.addEventListener("change", async () => {
+      try { localStorage.setItem("language", select.value); } catch {}
+      if (TOKEN) {
+        await api("/api/me/language", {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ language: select.value }), silent: true,
+        }).catch(() => {});
+      }
+      await loadCatalog(select.value);
+      if (TOKEN && META) await loadRegion(document.getElementById("region").value); // listings, map and form in the new language
+    });
+  }
+
+  async function init() {
+    await setupLanguage();
+    if (!TOKEN) {
+      document.getElementById("authMissing").style.display = "block";
+      return;
+    }
+    document.getElementById("app").style.display = "block";
+
+    META = await api("/api/meta");
+    const select = document.getElementById("region");
+    for (const region of META.regions) {
+      const option = document.createElement("option");
+      option.value = region;
+      option.textContent = region;
+      select.appendChild(option);
+    }
+    select.addEventListener("change", () => loadRegion(select.value));
+
+    document.getElementById("addCommutePoint").addEventListener("click", () => {
+      addCommutePointRow({ address: "", travel_mode: "foot-walking", max_minutes: "" });
+    });
+
+    document.getElementById("loadMoreBtn").addEventListener("click", loadMoreListings);
+
+    document.getElementById("clearBtn").addEventListener("click", async () => {
+      const region = select.value;
+      if (!confirm(t("web.confirm_clear", { region }))) return;
+      await api(`/api/listings?region=${encodeURIComponent(region)}`, { method: "DELETE" });
+      await loadRegion(region);
+    });
+
+    document.getElementById("searchForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const status = document.getElementById("searchStatus");
+      let run;
+      try {
+        run = await api("/api/searches", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(collectSearchPayload(select.value)),
+          silent: true,
+        });
+      } catch (error) {
+        if (error.status !== 409) {
+          status.textContent = t("web.error", { error: error.message });
+          return;
+        }
+        // A search is already running for this user (e.g. started from the bot or
+        // another tab) - show that one instead of failing.
+        run = await api(`/api/runs/${error.body.detail.run_id}`, { silent: true });
+      }
+      await watchRun(run);
+    });
+
+    if (META.regions.length) await loadRegion(META.regions[0]);
+
+    const active = await api("/api/runs/active", { silent: true }).catch(() => null);
+    if (active) {
+      if (active.region !== select.value) {
+        select.value = active.region;
+        await loadRegion(active.region);
+      }
+      watchRun(active); // not awaited - init() must finish
+    }
+  }
+
+  init().catch((error) => {
+    document.getElementById("cards").innerHTML = `<div class="empty">${esc(t("web.load_error", { error: error.message }))}</div>`;
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,60 @@
+# Base setup: what you would run on a server. The code is baked into the image (no bind mounts, no
+# reloader), the database is not published, and state lives in named volumes / ./data.
+#
+#   docker compose -f docker-compose.yml up -d --build      # production-style
+#   docker compose up -d --build                            # development: also loads docker-compose.override.yml
+#
+# Set POSTGRES_PASSWORD in .env BEFORE the first `up` (an existing volume keeps its old password).
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rent_bot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rent_bot}
+      POSTGRES_DB: rent_bot
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rent_bot -d rent_bot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://rent_bot:${POSTGRES_PASSWORD:-rent_bot}@db:5432/rent_bot
+      # Telegram userbot session and rate-limit files: ./data on the host (see app/paths.py).
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    command: uvicorn app.backend.main:app --host 0.0.0.0 --port 8000
+    ports:
+      # Loopback by default; put a reverse proxy in front, or set BACKEND_BIND=0.0.0.0 in .env to
+      # open the web UI to your LAN.
+      - "${BACKEND_BIND:-127.0.0.1}:8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  bot:
+    build: .
+    env_file: .env
+    environment:
+      BACKEND_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  db_data:

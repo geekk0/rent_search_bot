@@ -1,0 +1,18 @@
+# Keep secrets, local state and tooling out of the image (and out of the build context).
+.git
+.github
+.env
+.env.*
+.venv
+.idea
+.pytest_cache
+.ruff_cache
+**/__pycache__
+**/*.pyc
+data
+tests
+scripts
+# The Telegram userbot session is a login to your account; the rate-limit files are local state.
+app/scrapers/*.session
+app/scrapers/*.session-journal
+app/scrapers/.*_rate_limit

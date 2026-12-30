@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: rent_bot
+          POSTGRES_PASSWORD: rent_bot
+          POSTGRES_DB: rent_bot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rent_bot -d rent_bot"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # What Settings requires; none of it is a real credential. The tests never call the live sites,
+      # Yandex, OpenRouteService or Telegram.
+      DATABASE_URL: postgresql+asyncpg://rent_bot:rent_bot@localhost:5432/rent_bot
+      BOT_TOKEN: "000000:ci"
+      TELEGRAM_ADMIN_ID: "1"
+      BACKEND_API_KEY: ci-only-key
+      # Fail (instead of skip) the tests that need Postgres if it is not reachable.
+      REQUIRE_DATABASE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compose files are valid (production-style and development)
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml config -q
+          docker compose config -q
+      - name: Production image builds without dev dependencies or local state
+        run: |
+          docker build -t rent-search-bot .
+          docker run --rm --entrypoint sh rent-search-bot -c '
+            ! python -c "import pytest" 2>/dev/null &&
+            [ -z "$(ls -A app/scrapers | grep -E "session|rate_limit")" ]'

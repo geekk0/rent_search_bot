@@ -1,0 +1,36 @@
+# Offline demo: invented listings, no Telegram, no API keys, no .env. Loopback only, nothing is kept.
+#
+#   docker compose -f docker-compose.demo.yml up --build
+#
+# The backend prints a login link when it starts.
+name: rent-search-demo
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rent_bot
+      POSTGRES_PASSWORD: rent_bot
+      POSTGRES_DB: rent_bot
+    tmpfs: /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U rent_bot -d rent_bot"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: .
+    environment:
+      DEMO_MODE: "1"
+      DATABASE_URL: postgresql+asyncpg://rent_bot:rent_bot@db:5432/rent_bot
+      BOT_TOKEN: "000000:demo"
+      TELEGRAM_ADMIN_ID: "1"
+      BACKEND_API_KEY: demo-only-not-a-secret
+      PUBLIC_BACKEND_URL: http://localhost:8001
+    command: sh -c "python -m app.demo && exec uvicorn app.backend.main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
